@@ -36,11 +36,27 @@
       <button id="chat-new">새 대화</button>
     </header>
     <div id="messages" role="log"></div>
+    <button id="comment-add" type="button" hidden>댓글</button>
     <div id="doing" hidden></div>
     <div id="queue"></div>
+    <div id="comments"></div>
+    <form id="comment-form" hidden>
+      <q id="comment-quote"></q>
+      <textarea id="comment-note" rows="2" aria-label="고른 글에 대한 의견" placeholder="이 글에 대한 의견"></textarea>
+      <div class="row">
+        <button id="comment-cancel" type="button">취소</button>
+        <button>댓글 달기</button>
+      </div>
+    </form>
     <form id="chat-form">
+      <div id="editing" hidden>보낸 말을 고치는 중 · <button id="edit-cancel" type="button">취소</button></div>
       <div id="attachments"></div>
       <textarea id="chat-input" rows="3" aria-label="AI에게 할 말"></textarea>
+      <div class="row">
+        <button id="chat-attach" type="button">첨부</button>
+        <input id="chat-files" type="file" accept="image/*,.md,.markdown,.txt" multiple hidden>
+        <span id="chat-usage" hidden></span>
+      </div>
       <div class="row">
         <select id="chat-model" aria-label="모델"></select>
         <button id="chat-stop" type="button" hidden>멈추기</button>

@@ -12,7 +12,7 @@ export const SIZES = {
 /** 대화창에서 고르는 모델. 열쇠는 claude --model에 넘기는 이름이다. */
 export const MODELS = { '': '기본 모델', opus: 'Opus · 깊게', sonnet: 'Sonnet · 균형', haiku: 'Haiku · 빠르게' };
 
-/** 보드 옆 assets 폴더의 그림만 쓴다 (바깥 주소 금지). */
+/** 보드 옆 assets 폴더의 파일만 쓴다 (바깥 주소 금지). */
 export const isAsset = (src) => typeof src === 'string' && /^assets\/[^/\\]+$/.test(src);
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

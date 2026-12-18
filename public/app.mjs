@@ -1,4 +1,4 @@
-import { attachImage, connectBoard, loadChat } from './chat.mjs';
+import { attachFiles, connectBoard, loadChat, renderPlaceholder } from './chat.mjs';
 import { $, picture, showStatus, upload } from './dom.mjs';
 import { apply, normalize } from './model.mjs';
 
@@ -143,7 +143,7 @@ function render() {
   $('undo').disabled = !undoStack.length;
   $('redo').disabled = !redoStack.length;
   $('delete').disabled = !selected;
-  $('chat-input').placeholder = `${selected ? '고른 카드에 대해 말하기' : 'AI에게 말하기'} (그림은 Ctrl+V)`;
+  renderPlaceholder();
 }
 
 function renderView() {
@@ -212,6 +212,7 @@ function startEdit(id) {
 
 stage.addEventListener('pointerdown', (e) => {
   if (drag || e.target.closest('textarea')) return;
+  getSelection().empty(); // 대화창에서 고른 글이 남아 있으면 카드 단축키가 막힌다
   if (editing) document.activeElement.blur();
   const id = e.target.closest('.card')?.dataset.id;
   const start = toWorld(e);
@@ -325,7 +326,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'Escape') {
     setTool('select');
     select(null);
-  } else if (!selected || e.target.closest('button')) return;
+  } else if (!selected || e.target.closest('button') || !getSelection().isCollapsed) return; // 대화 글을 고르는 중엔 카드를 안 건드린다
   else if (e.code === 'Delete' || e.code === 'Backspace') removeSelected();
   else if (e.code === 'Enter') startEdit(selected);
   else if (ARROWS[e.code]) {
@@ -344,15 +345,12 @@ $('fit').addEventListener('click', fit);
 
 // ---------- 그림 ----------
 
-/** 붙여넣거나 끌어다 놓은 그림: 대화창이면 할 말에 붙이고, 보드면 카드로 놓는다. */
-async function addImages(files, target, point) {
+/** 붙여넣거나 끌어다 놓은 파일: 보드에 놓은 그림은 카드로 놓고, 나머지는 할 말에 붙인다. */
+async function addFiles(files, target, point) {
+  const forBoard = (file) => file.type.startsWith('image/') && !target.closest('#chat');
+  attachFiles(files.filter((file) => !forBoard(file)));
   try {
-    for (const file of files) {
-      if (!file.type.startsWith('image/')) throw new Error('그림 파일만 돼요');
-      if (target.closest('#chat')) {
-        attachImage(await upload(file));
-        continue;
-      }
+    for (const file of files.filter(forBoard)) {
       const { width, height } = await createImageBitmap(file);
       const scale = Math.min(1, 360 / width);
       const w = Math.round(width * scale);
@@ -374,7 +372,7 @@ addEventListener('paste', (e) => {
   // 엑셀 등에서 복사하면 글과 그림이 같이 온다. 글을 쓰던 중이면 글을 붙인다.
   if (!files.length || (e.target.closest('textarea') && e.clipboardData.types.includes('text/plain'))) return;
   e.preventDefault();
-  addImages(files, e.target, toWorld({ clientX: stage.clientWidth / 2, clientY: innerHeight / 2 }));
+  addFiles(files, e.target, toWorld({ clientX: stage.clientWidth / 2, clientY: innerHeight / 2 }));
 });
 
 // 막지 않으면 놓은 파일로 페이지가 넘어간다
@@ -384,7 +382,7 @@ addEventListener('dragover', (e) => {
 addEventListener('drop', (e) => {
   if (!e.dataTransfer.files.length) return;
   e.preventDefault();
-  addImages([...e.dataTransfer.files], e.target, toWorld(e));
+  addFiles([...e.dataTransfer.files], e.target, toWorld(e));
 });
 
 addEventListener('beforeunload', (e) => {
