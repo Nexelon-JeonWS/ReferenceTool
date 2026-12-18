@@ -1,6 +1,6 @@
 // 보드의 카드를 React Flow가 그리는 노드와 선으로 바꾼다.
 import { MarkerType } from '@xyflow/react';
-import { colorOf, isCard, type Cards, type Color } from '@/lib/board';
+import { colorOf, isCard, type Card, type Cards, type Color } from '@/lib/board';
 import type { CardNode } from './CardNode';
 import type { LineEdge } from './LineEdge';
 
@@ -11,6 +11,10 @@ export const HEX: Record<Color, string> = { yellow: '#dba800', blue: '#4c8df0', 
 export function toNodes(cards: Cards, selected: string[], editing: string | null, old: CardNode[]): CardNode[] {
   const before = new Map(old.map((n) => [n.id, n]));
   const picked = new Set(selected);
+  const areas = Object.values(cards).flatMap((c) => (isCard(c) && c.type === 'section' ? [c.w * c.h] : []));
+  // 구역은 늘 맨 뒤, 그중 작은 것이 위. 메모와 글은 늘 도형 위에 보인다
+  const layer = ({ type, w, h }: Card) =>
+    type === 'section' ? -1 - areas.filter((area) => area < w * h).length : type === 'note' || type === 'text' ? 1 : 0;
   const nodes = Object.entries(cards).flatMap(([id, card]): CardNode[] => {
     if (!isCard(card)) return [];
     const prev = before.get(id);
@@ -23,8 +27,9 @@ export function toNodes(cards: Cards, selected: string[], editing: string | null
       width: card.w,
       height: undefined,
       initialHeight: card.h, // 없으면 처음 잴 때까지 숨겨져서 새 카드에 바로 글을 못 쓴다
-      style: { minHeight: card.h }, // 글이 길면 카드가 늘어난다
-      zIndex: card.type === 'note' || card.type === 'text' ? 1 : 0, // 메모와 글은 늘 도형 위에 보인다
+      // 글이 길면 카드가 늘어난다. 구역은 이름 줄만 잡히고 안쪽은 빈 보드처럼 뚫린다
+      style: { minHeight: card.h, ...(card.type === 'section' && { pointerEvents: 'none' }) },
+      zIndex: layer(card),
       data: { card },
       selected: picked.has(id),
     }];

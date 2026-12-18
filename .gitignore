@@ -1,6 +1,9 @@
 # 이 폴더에서 바로 켰을 때 생기는 내 보드
 /board.json
 /board.chat.json
+/board.md
+/board.format.md
+/history/
 /assets/
 *.tmp
 node_modules/

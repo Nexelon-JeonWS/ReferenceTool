@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { board } from '@/lib/board';
-import { attachFiles, cancelEdit, setDraft, stop, submit } from '@/lib/draft';
+import { attachFiles, cancelEdit, setDraft, toMessage } from '@/lib/draft';
+import { stop, submit } from '@/lib/send';
 import { chatAction, talk } from '@/lib/talk';
 import { Attachments } from './Attachments';
 import { Queue } from './Queue';
@@ -16,6 +17,7 @@ const MOD = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
 export function Composer() {
   const chat = talk.use((s) => s.chat);
   const text = talk.use((s) => s.draft.text);
+  const sending = talk.use((s) => s.sending);
   const editing = talk.use((s) => s.editing);
   const picked = board.use((s) => s.selected.length);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -26,7 +28,7 @@ export function Composer() {
   useEffect(() => {
     if (!editingId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Escape' || e.isComposing || (e.target as Element).closest('[role=listbox], [data-comment], main')) return;
+      if (e.code !== 'Escape' || e.isComposing || (e.target as Element).closest('[role=listbox], [role=dialog], [data-comment], [data-rail], main')) return;
       e.stopPropagation();
       cancelEdit();
       input.current!.focus();
@@ -41,8 +43,8 @@ export function Composer() {
   if (editing) placeholder = '고친 말을 써 주세요';
 
   return (
-    <div className="shrink-0 border-t pt-3">
-      <Queue queue={chat?.queue ?? []} />
+    <div className="@container shrink-0 border-t pt-3">
+      <Queue queue={[...(chat?.queue ?? []), ...(chat?.doing ? sending.filter((m) => !m.id).map(toMessage) : [])]} />
       <form
         className="grid grid-cols-1 gap-2 px-3 pb-3"
         onSubmit={(e) => {
@@ -93,7 +95,7 @@ export function Composer() {
             />
             {/* 목록 부품은 빈 값을 못 써서 기본 모델을 default로 부른다 */}
             <Select value={chat?.model || 'default'} onValueChange={(v) => chatAction('model', { model: v === 'default' ? '' : v })}>
-              <SelectTrigger size="sm" aria-label="모델" className="border-0 hover:bg-muted">
+              <SelectTrigger size="sm" aria-label="모델" className="min-w-0 border-0 hover:bg-muted">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper" side="top" align="start">
@@ -104,8 +106,8 @@ export function Composer() {
             </Select>
             <span className="flex-1" />
             {chat?.doing && (
-              <Button type="button" variant="destructive" onClick={stop}>
-                <Square className="fill-current" /> 멈추기
+              <Button type="button" variant="destructive" title="멈추기" onClick={stop}>
+                <Square className="fill-current" /> <span className="@max-[340px]:sr-only">멈추기</span>
               </Button>
             )}
             <Button size="icon" title="보내기 (Enter)" aria-label="보내기">

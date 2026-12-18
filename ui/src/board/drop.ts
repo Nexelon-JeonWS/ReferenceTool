@@ -1,11 +1,15 @@
 import { useReactFlow, type XYPosition } from '@xyflow/react';
 import { useEffect, type RefObject } from 'react';
+import { isLink } from '../../../model.mjs';
 import { showStatus } from '@/lib/board';
 import { addCard } from '@/lib/cards';
 import { attachFiles } from '@/lib/chat';
 import { message, upload } from '@/lib/files';
+import { addLink } from '@/lib/link';
 
-/** 붙여넣거나 끌어다 놓은 파일: 보드에 놓은 그림은 카드로 놓고, 나머지는 할 말에 붙인다. */
+const isWriting = (target: EventTarget | null) => !!(target as Element).closest('#chat, textarea, input');
+
+/** 붙여넣거나 끌어다 놓은 것: 보드에 놓은 그림과 웹 주소는 카드로 놓고, 다른 파일은 할 말에 붙인다. */
 export function useFiles(stage: RefObject<HTMLDivElement | null>) {
   const flow = useReactFlow();
   useEffect(() => {
@@ -28,19 +32,36 @@ export function useFiles(stage: RefObject<HTMLDivElement | null>) {
         showStatus(`그림을 넣지 못했어요. (${message(err)})`);
       }
     }
+    const middle = () => {
+      const box = stage.current!.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
     const paste = (e: ClipboardEvent) => {
-      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+      if (e.clipboardData!.types.includes('application/x-board')) return; // clipboard.ts가 붙인다
+      const files = [...e.clipboardData!.files].filter((f) => f.type.startsWith('image/'));
+      const url = e.clipboardData!.getData('text/plain').trim();
+      if (!files.length && isLink(url) && !isWriting(e.target)) {
+        e.preventDefault();
+        addLink(url, flow.screenToFlowPosition(middle()));
+        return;
+      }
       // 엑셀 등에서 복사하면 글과 그림이 같이 온다. 글을 쓰던 중이면 글을 붙인다
       if (!files.length || ((e.target as Element).closest('textarea') && e.clipboardData!.types.includes('text/plain'))) return;
       e.preventDefault();
-      const box = stage.current!.getBoundingClientRect();
-      addFiles(files, e.target, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      addFiles(files, e.target, middle());
     };
     // 막지 않으면 놓은 파일로 페이지가 넘어간다
     const over = (e: DragEvent) => {
-      if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+      const types = e.dataTransfer?.types ?? [];
+      if (types.includes('Files') || (types.includes('text/uri-list') && !isWriting(e.target))) e.preventDefault();
     };
     const drop = (e: DragEvent) => {
+      const url = e.dataTransfer?.getData('text/uri-list').split(/\r?\n/).find((line) => line && !line.startsWith('#')) ?? '';
+      if (!e.dataTransfer?.files.length && isLink(url) && !isWriting(e.target)) {
+        e.preventDefault();
+        addLink(url, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+        return;
+      }
       if (!e.dataTransfer?.files.length) return;
       e.preventDefault();
       addFiles([...e.dataTransfer.files], e.target, { x: e.clientX, y: e.clientY });

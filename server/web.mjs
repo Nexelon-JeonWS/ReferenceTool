@@ -1,9 +1,10 @@
-// AI가 찾은 인터넷 그림을 받는다. 주소는 AI가 준 것이라 믿지 않고 하나씩 검사한다.
+// 인터넷 그림과 웹 페이지를 받는다. 주소는 AI나 웹 페이지가 준 것이라 믿지 않고 하나씩 검사한다.
 import dns from 'node:dns';
 import https from 'node:https';
 import net from 'node:net';
 
 const MAX_IMAGE = 10 * 1024 * 1024;
+const MAX_PAGE = 2 * 1024 * 1024; // 제목과 대표 그림은 앞쪽에 있어서 넘으면 자른다
 
 // 이 컴퓨터와 집·회사 안쪽 망
 const inside = new net.BlockList();
@@ -32,9 +33,9 @@ export function imageType(bytes) {
   return null;
 }
 
-function get(url, signal) {
+function get(url, signal, accept, onSize) {
   return new Promise((resolve, reject) => {
-    const headers = { accept: 'image/png,image/jpeg,image/webp,image/gif', 'user-agent': 'Mozilla/5.0 (compatible; board)' };
+    const headers = { accept, 'user-agent': 'Mozilla/5.0 (compatible; board)' };
     // shortcut: IPv4로만 간다, IPv6만 되는 사이트의 그림이 필요해지면 안쪽 망 검사를 늘린다
     const req = https.get(url, { family: 4, lookup, signal, headers }, async (res) => {
       try {
@@ -47,10 +48,10 @@ function get(url, signal) {
         let size = 0;
         for await (const chunk of res) {
           size += chunk.length;
-          if (size > MAX_IMAGE) throw new Error('그림이 너무 커요 (10MB까지)');
           chunks.push(chunk);
+          if (onSize(size)) break;
         }
-        resolve({ bytes: Buffer.concat(chunks) });
+        resolve({ bytes: Buffer.concat(chunks), type: res.headers['content-type'] ?? '' });
       } catch (err) {
         res.destroy();
         reject(err);
@@ -60,20 +61,40 @@ function get(url, signal) {
   });
 }
 
-/** { bytes, ext }를 돌려준다. */
-export async function fetchImage(address, signal) {
+/** 주소를 검사하며 따라가서 { bytes, type, url }을 돌려준다. onSize가 참을 주면 거기까지만 받는다. */
+async function follow(address, signal, accept, onSize) {
   const limit = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
   let url = new URL(address);
   for (let hop = 0; hop < 5; hop++) {
     // 숫자로 된 주소는 lookup을 거치지 않아서 여기서 막는다
     if (url.protocol !== 'https:' || net.isIP(url.hostname.replace(/^\[|\]$/g, ''))) throw new Error('갈 수 없는 주소예요');
-    const { next, bytes } = await get(url, limit);
-    if (bytes) {
-      const ext = imageType(bytes);
-      if (!ext) throw new Error('PNG, JPG, GIF, WebP 그림이 아니에요');
-      return { bytes, ext };
-    }
+    const { next, bytes, type } = await get(url, limit, accept, onSize);
+    if (bytes) return { bytes, type, url };
     url = next;
   }
   throw new Error('주소가 계속 바뀌어요');
+}
+
+/** { bytes, ext }를 돌려준다. */
+export async function fetchImage(address, signal) {
+  const { bytes } = await follow(address, signal, 'image/png,image/jpeg,image/webp,image/gif', (size) => {
+    if (size > MAX_IMAGE) throw new Error('그림이 너무 커요 (10MB까지)');
+  });
+  const ext = imageType(bytes);
+  if (!ext) throw new Error('PNG, JPG, GIF, WebP 그림이 아니에요');
+  return { bytes, ext };
+}
+
+/** 웹 페이지의 { html, url }을 돌려준다. */
+export async function fetchPage(address, signal) {
+  const { bytes, type, url } = await follow(address, signal, 'text/html', (size) => size > MAX_PAGE);
+  if (!/html/i.test(type)) throw new Error('웹 페이지가 아니에요');
+  const charset = (type + bytes.toString('latin1', 0, 2048)).match(/charset=["']?([\w-]+)/i)?.[1] ?? 'utf-8';
+  let decoder;
+  try {
+    decoder = new TextDecoder(charset);
+  } catch {
+    decoder = new TextDecoder(); // 모르는 글자 방식
+  }
+  return { html: decoder.decode(bytes), url };
 }

@@ -29,7 +29,7 @@ export function usageFrom(info) {
  * dir은 AI가 읽는 폴더, assets는 거기서 본 assets 폴더의 길이다.
  * 하는 일이 바뀌면 onProgress(글), 사용량을 알게 되면 onUsage(usage)를 부른다.
  */
-export function askClaude({ dir, assets, signal, model, onProgress, onUsage, ...context }) {
+export function askClaude({ dir, assets, format, signal, model, onProgress, onUsage, ...context }) {
   const args = [
     '--print',
     '--restricted', // 명령 실행을 빼고, 파일은 이 폴더 안만 본다
@@ -41,7 +41,7 @@ export function askClaude({ dir, assets, signal, model, onProgress, onUsage, ...
     '--output-format', 'stream-json',
     '--verbose', // stream-json에 필요하다
     '--json-schema', JSON.stringify(SCHEMA),
-    '--append-system-prompt', guideFor(assets),
+    '--append-system-prompt', guideFor(assets, format),
     ...(model ? ['--model', model] : []),
   ];
   return new Promise((resolve, reject) => {

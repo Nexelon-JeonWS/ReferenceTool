@@ -12,8 +12,9 @@ export async function loadChat() {
     if (!res.ok) throw new Error(await res.text());
     const chat: Chat = await res.json();
     if (turn !== loadCount) return; // 더 새로운 불러오기가 있다
-    const before = talk.get().chat?.current;
-    talk.set({ chat });
+    const { chat: old, sending } = talk.get();
+    const before = old?.current;
+    talk.set({ chat, sending: sending.filter((m) => !m.sent) });
     checkEditing();
     if (before && before !== chat.current) {
       talk.set({ comment: null });

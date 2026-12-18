@@ -1,11 +1,14 @@
 import { Handle, NodeResizer, Position, useViewportStore, type Node, type NodeProps } from '@xyflow/react';
 import { cn } from 'cn';
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { board, colorOf, type Card, type Table } from '@/lib/board';
 import { assetUrl } from '@/lib/files';
 import { edit } from '@/lib/history';
 import { CardComments } from './CardComments';
 import { Editor } from './Editor';
+import { LinkCard } from './LinkCard';
+import { SectionCard } from './SectionCard';
+import { SubBoardCard } from './SubBoardCard';
 import { TableCard } from './TableCard';
 import { FAR } from './view';
 
@@ -18,6 +21,10 @@ const LOOK = {
   ellipse: 'grid place-items-center rounded-[50%] border-2 border-(--line) bg-white/60 p-6 text-center font-semibold text-(--ink)',
   text: 'p-1 text-[30px] leading-tight font-bold text-(--ink)',
   image: `rounded-xl border bg-white ${SHADOW}`,
+  link: `rounded-xl border bg-white ${SHADOW}`,
+  section: 'rounded-2xl border-2 border-(--line)/50 bg-(--fill)/40',
+  // 여러 장이 겹친 묶음처럼 보인다
+  board: 'rounded-xl border-2 border-(--line) bg-(--fill) shadow-[6px_6px_0_-2px_#fff,6px_6px_0_0_var(--line),12px_12px_0_-2px_#fff,12px_12px_0_0_var(--line)]',
   table: `flex flex-col rounded-xl border-2 border-(--line) bg-white ${SHADOW}`,
 };
 
@@ -38,8 +45,9 @@ export const CardNode = memo(({ id, data: { card }, selected }: NodeProps<CardNo
   const alone = board.use((s) => s.selected.length === 1);
   const far = useViewportStore((s) => s.transform[2] < FAR);
   const { type, text, src } = card;
+  const [broken, setBroken] = useState(''); // 다른 보드에서 복사해 온 카드의 그림은 여기 없을 수 있다
   // 멀리서 보면 작은 글 대신 제목만 크게 보인다. 크기가 안 흔들리게 원래 글은 자리만 남긴다
-  const big = far && !editing && type !== 'text' && type !== 'image' && type !== 'table' && text.trim();
+  const big = far && !editing && type !== 'text' && type !== 'image' && type !== 'table' && type !== 'link' && type !== 'section' && type !== 'board' && text.trim();
 
   return (
     <>
@@ -65,15 +73,21 @@ export const CardNode = memo(({ id, data: { card }, selected }: NodeProps<CardNo
         )}
       >
         {type === 'image' &&
-          (src ? (
-            <img src={assetUrl(src)} alt={text || '그림'} draggable={false} className="block min-h-10 w-full rounded-[inherit] bg-muted" />
+          (src && src !== broken ? (
+            <img src={assetUrl(src)} alt={text || '그림'} draggable={false} onError={() => setBroken(src)} className="block min-h-10 w-full rounded-[inherit] bg-muted" />
           ) : (
             <p className="p-6 text-center text-muted-foreground">그림이 없어요</p>
           ))}
         {type === 'table' ? (
           <TableCard id={id} card={card as Table} far={far} />
+        ) : type === 'section' ? (
+          <SectionCard id={id} card={card} far={far} />
+        ) : type === 'board' ? (
+          <SubBoardCard id={id} card={card} far={far} />
+        ) : type === 'link' && !editing ? (
+          <LinkCard card={card} />
         ) : editing ? (
-          <Editor id={id} card={card} className={cn(type === 'image' && 'px-3 py-2', (type === 'rect' || type === 'ellipse') && 'text-center')} />
+          <Editor id={id} card={card} className={cn(type === 'image' && 'px-3 py-2', type === 'link' && 'p-3', (type === 'rect' || type === 'ellipse') && 'text-center')} />
         ) : (
           text && (
             <div className={cn(type === 'image' && 'px-3 py-2 text-sm', big && 'invisible')}>
@@ -94,7 +108,7 @@ export const CardNode = memo(({ id, data: { card }, selected }: NodeProps<CardNo
         <CardComments id={id} />
       </div>
       {[Position.Top, Position.Right, Position.Bottom, Position.Left].map((side) => (
-        <Handle key={side} id={side} type="source" position={side} title="끌어서 다른 카드와 잇기" />
+        <Handle key={side} id={side} type="source" position={side} title="끌어서 다른 카드와 잇기" className={cn(type === 'section' && 'invisible')} />
       ))}
     </>
   );

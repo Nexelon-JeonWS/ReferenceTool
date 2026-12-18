@@ -56,7 +56,7 @@ export function PickButton() {
     if (!at || !el) return;
     const box = document.getElementById('messages')!.getBoundingClientRect();
     const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-    el.style.left = `${clamp(at.left, box.left + 8, box.right - el.offsetWidth - 24)}px`;
+    el.style.left = `${clamp(at.left, box.left + 8, box.right - el.offsetWidth - 44)}px`;
     el.style.top = `${clamp(at.top - el.offsetHeight - 6, box.top + 4, box.bottom - el.offsetHeight - 4)}px`;
   }, [at]);
 

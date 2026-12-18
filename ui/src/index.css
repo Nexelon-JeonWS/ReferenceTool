@@ -76,4 +76,11 @@
 .placing .react-flow__handle { display: none; }
 .react-flow__resize-control.handle { width: 11px; height: 11px; border: 2px solid var(--primary); border-radius: 3px; background: #fff; }
 .react-flow__resize-control.line { border-color: transparent; }
+/* 구역은 안쪽이 뚫려 있어서 잡을 것만 다시 켠다 */
+.react-flow__resize-control, [data-type="section"] button { pointer-events: auto; }
 .react-flow__selection, .react-flow__nodesselection-rect { border: 1.5px solid var(--primary); border-radius: 6px; background: rgb(106 61 232 / 8%); }
+/* 놓는 도구를 골랐으면 카드 안의 단추도 빈 곳처럼 본다 */
+.placing .react-flow__node button { pointer-events: none; }
+/* 끌던 카드를 놓으면 들어갈 서브보드. 끌고 있는 카드에 안 가리게 맨 위로 올린다 */
+.react-flow__node[data-drop] { z-index: 1000 !important; border-radius: 12px; outline: 8px solid var(--primary); }
+.react-flow__node[data-drop]::after { content: ''; position: absolute; inset: 0; border-radius: 12px; background: rgb(106 61 232 / 30%); }

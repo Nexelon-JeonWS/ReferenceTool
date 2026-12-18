@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { MODELS, isAsset } from '../model.mjs';
+import { DEFAULT_FORMAT } from './format.mjs';
 import { writeJson } from './json.mjs';
 
 /** 사용자가 쓴 말 { text, images, docs }. 잘못됐으면 이유(글)를 돌려준다. */
@@ -23,7 +24,9 @@ function readWords({ text, images = [], docs = [] }) {
   };
 }
 
-export function openChat({ file, board, assets, root, ask, broadcast }) {
+const readId = (id) => (typeof id === 'string' && id ? id : null);
+
+export function openChat({ file, board, assets, snapshots, format, root, ask, broadcast }) {
   const newChat = () => ({ id: randomUUID(), messages: [] });
   const first = newChat();
   // queue: AI가 답하는 동안 사용자가 보낸 말. 답이 끝나면 한꺼번에 이어서 보낸다.
@@ -53,7 +56,11 @@ export function openChat({ file, board, assets, root, ask, broadcast }) {
       broadcast('chat');
     };
     try {
+      const formatText = format.read();
+      const tooLong = format.check(formatText); // 파일을 직접 고치면 길어질 수 있다
+      if (tooLong) throw new Error(tooLong);
       const { reply, choices, ops } = await ask({
+        format: formatText,
         dir: root,
         assets: path.relative(root, assets.dir).replaceAll('\\', '/'),
         signal,
@@ -70,7 +77,8 @@ export function openChat({ file, board, assets, root, ask, broadcast }) {
       if (ops.some((op) => op?.set?.src)) progress('그림을 가져오고 있어요');
       const { ready, failed } = await assets.bring(ops, signal);
       const missed = failed.length ? `\n\n그림 ${failed.length}장은 가져오지 못했어요. (${[...new Set(failed)].join(', ')})` : '';
-      return { by: 'ai', text: reply + missed, choices, undo: board.applyAi(ready) };
+      if (ready.length) snapshots.save('AI가 바꾸기 전', true);
+      return { by: 'ai', text: reply + missed, choices, undo: board.applyAi(ready, messages.findLast((m) => m.by === 'me')?.at) };
     } catch (err) {
       return { by: 'ai', text: signal.aborted ? '멈췄어요.' : `답을 받지 못했어요. (${err.message})` };
     }
@@ -102,13 +110,15 @@ export function openChat({ file, board, assets, root, ask, broadcast }) {
 
   /** 화면에서 온 요청. 잘못된 요청이면 이유를 돌려준다. */
   const actions = {
-    send({ selected, now, ...body }) {
+    send({ selected, now, view, at, ...body }) {
       const words = readWords(body);
       if (typeof words === 'string') return words;
       state.queue.push({
         id: randomUUID(),
         by: 'me',
-        selected: typeof selected === 'string' ? selected : null,
+        selected: readId(selected),
+        at: readId(at), // 보고 있던 서브보드
+        view: view === true, // 방금 찍은 보드 사진이 있다
         ...words,
       });
       if (now && answering) {
@@ -118,7 +128,7 @@ export function openChat({ file, board, assets, root, ask, broadcast }) {
       }
       saveAndAnswer();
     },
-    edit({ id, ...body }) {
+    edit({ id, view, at, ...body }) {
       const { messages } = currentChat();
       const index = messages.findLastIndex((m) => m.by === 'me');
       if (index < 0 || messages[index].id !== id) return '마지막에 보낸 말만 고칠 수 있어요';
@@ -127,7 +137,7 @@ export function openChat({ file, board, assets, root, ask, broadcast }) {
       const [old, ...answers] = messages.splice(index);
       const changed = answers.flatMap((m) => m.undo ?? []).map((op) => op.id);
       // 또 고쳐도 맨 처음 요청이 바꾼 카드까지 알려 준다
-      messages.push({ ...old, ...words, revised: [...new Set([...(old.revised ?? []), ...changed])] });
+      messages.push({ ...old, ...words, at: readId(at), view: view === true, revised: [...new Set([...(old.revised ?? []), ...changed])] });
       cancel(true);
       saveAndAnswer();
     },
@@ -154,6 +164,13 @@ export function openChat({ file, board, assets, root, ask, broadcast }) {
       state.current = id;
       save();
     },
+    format({ text }) {
+      if (typeof text !== 'string') return '알 수 없는 형식이에요';
+      const problem = format.check(text);
+      if (problem) return problem;
+      format.write(text);
+      broadcast('chat');
+    },
     model({ model }) {
       if (!Object.hasOwn(MODELS, model)) return '모르는 모델이에요';
       state.model = model;
@@ -167,6 +184,8 @@ export function openChat({ file, board, assets, root, ask, broadcast }) {
     actions,
     view: () => ({
       model: state.model,
+      format: format.read(),
+      defaultFormat: DEFAULT_FORMAT,
       current: state.current,
       chats: state.chats.map(({ id, messages }) => ({ id, title: messages[0]?.text.slice(0, 30) || '새 대화' })),
       messages: currentChat().messages,

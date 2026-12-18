@@ -7,6 +7,7 @@ import { showStatus } from '@/lib/board';
 import { startEdit } from '@/lib/draft';
 import { assetUrl, message } from '@/lib/files';
 import type { Message } from '@/lib/talk';
+import { AnswerText } from './AnswerText';
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -31,7 +32,7 @@ export function Bubble({ by, text, images = [], docs = [], canEdit }: Message & 
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className={cn('group/bubble flex max-w-[88%] flex-col', by === 'me' ? 'self-end' : 'self-start')}
+      className={cn('group/bubble flex max-w-[min(88%,640px)] flex-col', by === 'me' ? 'self-end' : 'self-start')}
     >
       <div
         data-message={by}
@@ -46,7 +47,7 @@ export function Bubble({ by, text, images = [], docs = [], canEdit }: Message & 
             <span className="truncate">{name}</span>
           </p>
         ))}
-        <div data-text className="whitespace-pre-wrap">{text}</div>
+        <div data-text className="whitespace-pre-wrap">{by === 'ai' ? <AnswerText text={text} /> : text}</div>
       </div>
       <div className={cn('flex opacity-0 transition-opacity select-none group-hover/bubble:opacity-100 focus-within:opacity-100', by === 'me' && 'self-end')}>
         {text && <CopyButton text={text} />}

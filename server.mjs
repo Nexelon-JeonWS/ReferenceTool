@@ -2,11 +2,15 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { isOp } from './model.mjs';
+import { isOp, normalize } from './model.mjs';
 import { askClaude } from './server/ai.mjs';
 import { openAssets } from './server/assets.mjs';
 import { openBoard } from './server/board.mjs';
 import { openChat } from './server/chat.mjs';
+import { exportTo } from './server/export.mjs';
+import { fetchLink } from './server/link.mjs';
+import { openFormat } from './server/format.mjs';
+import { openSnapshots } from './server/snapshots.mjs';
 import { fetchImage } from './server/web.mjs';
 
 const PUBLIC = path.join(import.meta.dirname, 'dist'); // ui/를 npm run build로 묶은 것
@@ -36,13 +40,15 @@ export function locate(target) {
   return { file: full, root: path.dirname(full) };
 }
 
-export function createBoardServer(file, ask = askClaude, root = path.dirname(file), download = fetchImage) {
+export function createBoardServer(file, ask = askClaude, root = path.dirname(file), web = { fetchImage, fetchLink }) {
   const clients = new Set();
   const broadcast = (event) => clients.forEach((res) => res.write(`event: ${event}\ndata:\n\n`));
 
   const board = openBoard(file, () => broadcast('board'));
-  const assets = openAssets(path.join(path.dirname(file), 'assets'), download);
-  const chat = openChat({ file: `${file.replace(/\.json$/, '')}.chat.json`, board, assets, root, ask, broadcast });
+  const assets = openAssets(path.join(path.dirname(file), 'assets'), web);
+  const snapshots = openSnapshots(path.join(path.dirname(file), 'history'), board);
+  const format = openFormat(`${file.replace(/\.json$/, '')}.format.md`);
+  const chat = openChat({ file: `${file.replace(/\.json$/, '')}.chat.json`, board, assets, snapshots, format, root, ask, broadcast });
 
   const server = http.createServer(async (req, res) => {
     const send = (status, body, type = 'text/plain') => {
@@ -87,6 +93,33 @@ export function createBoardServer(file, ask = askClaude, root = path.dirname(fil
       if (pathname === '/assets' && req.method === 'POST') {
         const { src, problem } = assets.upload(req.headers['content-type'], await readBytes(req));
         return problem ? send(400, problem) : send(200, src);
+      }
+
+      if (pathname === '/view' && req.method === 'POST') {
+        const problem = assets.saveView(await readBytes(req));
+        return problem ? send(400, problem) : send(200, 'ok');
+      }
+
+      if (pathname === '/link' && req.method === 'POST') {
+        const { url } = await readBody(req);
+        return send(200, JSON.stringify(await assets.link(url, AbortSignal.timeout(20_000))), 'application/json');
+      }
+
+      if (pathname === '/snapshots') {
+        if (req.method === 'POST') snapshots.save(String((await readBody(req)).name ?? '').trim().slice(0, 60));
+        return send(200, JSON.stringify(snapshots.list()), 'application/json');
+      }
+
+      if (pathname === '/restore' && req.method === 'POST') {
+        const problem = snapshots.restore((await readBody(req)).id);
+        return problem ? send(400, problem) : send(200, 'ok');
+      }
+
+      if (pathname === '/export' && req.method === 'POST') {
+        const target = file.replace(/(\.json)?$/, '.md');
+        const { cards } = board.read();
+        exportTo(target, Object.fromEntries(Object.entries(cards).map(([id, c]) => [id, normalize(c)])));
+        return send(200, target);
       }
 
       if (pathname.startsWith('/assets/')) {

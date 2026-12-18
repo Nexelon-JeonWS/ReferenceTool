@@ -1,11 +1,14 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { Board } from './board/Board';
+import { BoardMenu } from './board/BoardMenu';
+import { BoardPath } from './board/BoardPath';
 import { Toolbar } from './board/Toolbar';
 import { ChatPanel } from './chat/ChatPanel';
 import { board, showStatus } from './lib/board';
 import { loadChat } from './lib/chat';
 import { isSaving, loadBoard } from './lib/save';
+import { talk } from './lib/talk';
 
 function useServer() {
   useEffect(() => {
@@ -20,7 +23,7 @@ function useServer() {
     events.addEventListener('chat', loadChat);
     events.onerror = () => showStatus('서버와 끊겼어요. 보드 서버가 켜져 있는지 보세요.');
     const ask = (e: BeforeUnloadEvent) => {
-      if (isSaving()) e.preventDefault(); // 저장 전에 닫으면 물어본다
+      if (isSaving() || talk.get().sending.length) e.preventDefault(); // 저장하거나 보내기 전에 닫으면 물어본다
     };
     addEventListener('beforeunload', ask);
     return () => {
@@ -53,6 +56,8 @@ export function App() {
             )}
           </AnimatePresence>
         </div>
+        <BoardMenu />
+        <BoardPath />
         <Toolbar chatOpen={chatOpen} toggleChat={() => setChatOpen(!chatOpen)} />
       </main>
       <ChatPanel open={chatOpen} />

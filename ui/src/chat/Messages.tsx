@@ -1,6 +1,7 @@
 import { Sparkles } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { useLayoutEffect, useRef } from 'react';
+import { toMessage } from '@/lib/draft';
 import { talk, type Chat } from '@/lib/talk';
 import { Choices, UndoCards } from './AnswerButtons';
 import { Bubble } from './Bubble';
@@ -9,9 +10,18 @@ import { pickedText } from './PickButton';
 /** 답을 고르거나 의견을 쓰는 중인가 */
 const isCommenting = () => !!talk.get().comment || !!pickedText();
 
-export function Messages({ chat: { messages, current } }: { chat: Chat }) {
+export function Messages({ chat }: { chat: Chat }) {
+  const { current } = chat;
+  const sending = talk.use((s) => s.sending);
+  let { messages } = chat;
+  for (const m of sending) {
+    if (!m.id && chat.doing) continue; // 기다리는 말 쪽에 보인다
+    const old = messages.findIndex((other) => m.id && other.id === m.id);
+    messages = [...(old < 0 ? messages : messages.slice(0, old)), toMessage(m)];
+  }
   const box = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const height = useRef(0);
   const last = messages.at(-1);
   const lastMine = messages.findLastIndex((m) => m.by === 'me');
 
@@ -25,7 +35,10 @@ export function Messages({ chat: { messages, current } }: { chat: Chat }) {
     if (atBottom.current && !isCommenting()) box.current!.scrollTop = box.current!.scrollHeight;
   };
   useLayoutEffect(() => {
-    const watch = new ResizeObserver(stay);
+    const watch = new ResizeObserver(() => {
+      height.current = box.current!.clientHeight;
+      stay();
+    });
     watch.observe(box.current!);
     return () => watch.disconnect();
   }, []);
@@ -37,13 +50,14 @@ export function Messages({ chat: { messages, current } }: { chat: Chat }) {
       role="log"
       onLoadCapture={stay}
       onScroll={({ currentTarget: el }) => {
-        atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 5;
+        // 높이가 막 바뀌었으면 stay가 자리를 맞춘 뒤에 다시 본다
+        if (el.clientHeight === height.current) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 5;
       }}
-      className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-4 [scrollbar-width:thin]"
+      className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-4 pr-7 [scrollbar-width:thin]"
     >
       <AnimatePresence key={current} initial={false}>
         {messages.map((m, i) => (
-          <Bubble key={i} {...m} canEdit={i === lastMine} />
+          <Bubble key={i} {...m} canEdit={i === lastMine && !sending.length} />
         ))}
       </AnimatePresence>
       {!!last?.choices?.length && <Choices key={`${key} 고르기`} choices={last.choices} />}

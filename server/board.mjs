@@ -32,17 +32,27 @@ export function openBoard(file, onChange) {
       for (const op of ops) apply(data.cards, op);
       writeJson(file, data);
     },
-    /** 보드 AI의 변경을 넣고, 되돌리는 op들을 돌려준다. */
-    applyAi(ops) {
+    /** 보드 AI의 변경을 넣고, 되돌리는 op들을 돌려준다. 어디에 둘지 안 적은 새 카드는 at(사용자가 보는 서브보드)에 둔다. */
+    applyAi(ops, at = null) {
       const data = read();
       const undo = [];
       for (const { id, set } of ops.filter(isOp)) {
         const isNew = set?.type && !data.cards[id];
-        const inverse = apply(data.cards, { id, set: isNew ? normalize({ ...set, by: 'ai' }) : set });
+        const inverse = apply(data.cards, { id, set: isNew ? normalize({ in: at, ...set, by: 'ai' }) : set });
         if (inverse) undo.unshift(inverse);
       }
       if (undo.length) writeJson(file, data);
       return undo;
+    },
+    /** 카드를 통째로 바꾼다. 파일이 깨져 있어도 된다. */
+    replace(cards) {
+      let data = {};
+      try {
+        data = read();
+      } catch {
+        // 깨진 파일은 새로 쓴다
+      }
+      writeJson(file, { ...data, cards });
     },
     close: () => watcher.close(),
   };

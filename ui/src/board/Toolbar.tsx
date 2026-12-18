@@ -1,5 +1,5 @@
 import { useReactFlow, useViewportStore } from '@xyflow/react';
-import { BoxSelect, Circle, Maximize, MessageSquare, MousePointer2, Redo2, Square, StickyNote, Table, Trash2, Type, Undo2, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react';
+import { BoxSelect, Circle, Frame, Layers, Maximize, MessageSquare, MousePointer2, Redo2, Square, StickyNote, Table, Trash2, Type, Undo2, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -16,6 +16,8 @@ const TOOLS: [Tool, string, string, LucideIcon][] = [
   ['ellipse', '원', '원 (O)', Circle],
   ['text', '글', '글 (T)', Type],
   ['table', '표', '표 (B)', Table],
+  ['section', '구역', '구역 (S)', Frame],
+  ['board', '서브보드', '서브보드 (F)', Layers],
 ];
 
 function Tip({ text, children }: { text: string; children: ReactNode }) {
@@ -49,22 +51,24 @@ export function Toolbar({ chatOpen, toggleChat }: { chatOpen: boolean; toggleCha
   );
 
   return (
-    <div className="pointer-events-none absolute inset-x-2 bottom-4 z-10 flex justify-center">
+    // 대화창을 넓혀 보드가 좁아지면 글씨를 숨기고, 그래도 좁으면 두 줄이 된다
+    <div className="@container pointer-events-none absolute inset-x-2 bottom-4 z-10 flex justify-center">
       <div
         role="toolbar"
         aria-label="도구"
-        className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border bg-white p-1.5 shadow-[0_6px_24px_rgb(0_0_0/12%)]"
+        className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-2xl border bg-white p-1.5 shadow-[0_6px_24px_rgb(0_0_0/12%)]"
       >
         {TOOLS.map(([name, label, tip, Icon]) => (
           <Tip key={name} text={tip}>
             <button
               type="button"
+              aria-label={label}
               aria-pressed={tool === name}
               onClick={() => board.set({ tool: name })}
-              className="flex min-w-13 shrink-0 flex-col items-center gap-0.5 rounded-xl px-2 py-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-primary aria-pressed:text-white"
+              className="flex min-w-13 shrink-0 @max-[900px]:min-w-9 flex-col items-center gap-0.5 rounded-xl px-2 py-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-primary aria-pressed:text-white"
             >
               <Icon className="size-5" />
-              {label}
+              <span className="@max-[900px]:hidden">{label}</span>
             </button>
           </Tip>
         ))}

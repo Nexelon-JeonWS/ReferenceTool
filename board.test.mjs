@@ -3,18 +3,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
-import { apply, isOp, normalize } from './model.mjs';
+import { apply, boardOf, isOp, normalize, sectionOf } from './model.mjs';
 import { createBoardServer, locate } from './server.mjs';
 import { usageFrom } from './server/ai.mjs';
-import { promptFor } from './server/guide.mjs';
+import { toMarkdown } from './server/export.mjs';
+import { guideFor, promptFor } from './server/guide.mjs';
+import { readPage } from './server/link.mjs';
 import { fetchImage, imageType, isInside } from './server/web.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'board-'));
 after(() => fs.rmSync(tmp, { recursive: true }));
 
 /** 시험 서버를 띄우고 대화 도우미를 돌려준다. */
-async function open(t, file, ask, root, download) {
-  const server = createBoardServer(file, ask, root, download);
+async function open(t, file, ask, root, web) {
+  const server = createBoardServer(file, ask, root, web);
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const close = () => {
     server.close();
@@ -69,7 +71,7 @@ test('이상한 변경은 거른다', () => {
   assert.ok(isOp({ id: '한글', set: null }));
   // AI가 그림 경로를 잘못 쓴 카드도 사용자가 고쳐서 저장할 수 있다
   assert.ok(isOp({ id: 'a', set: normalize({ type: 'image', src: 'https://evil.example/a.png' }) }));
-  for (const bad of [null, { id: '' }, { id: 'a' }, { id: '__proto__', set: null }, { id: 'a', set: { x: '1' } }, { id: 'a', set: { type: 'x' } }, { id: 'a', set: { color: 'red' } }, { id: 'a', set: { type: 'line', from: 'b' } }, { id: 'a', set: { type: 'comment' } }, { id: 'a', set: { type: 'table' } }, { id: 'a', set: { rows: [[1]] } }, { id: 'a', set: { rows: ['가'] } }, { id: 'a', cell: [1, 0], set: { rows: [['가']] } }, { id: 'a', cell: [0], set: { rows: [['가']] } }, { id: 'a', cell: [0, 0], set: { x: 1 } }, { id: 'a', set: { src: 'https://evil.example/a.png' } }, { id: 'a', set: { src: 'assets/../board.json' } }]) {
+  for (const bad of [null, { id: '' }, { id: 'a' }, { id: '__proto__', set: null }, { id: 'a', set: { x: '1' } }, { id: 'a', set: { type: 'x' } }, { id: 'a', set: { color: 'red' } }, { id: 'a', set: { type: 'line', from: 'b' } }, { id: 'a', set: { type: 'comment' } }, { id: 'a', set: { type: 'table' } }, { id: 'a', set: { type: 'link' } }, { id: 'a', set: { url: 'javascript:alert(1)' } }, { id: 'a', set: { rows: [[1]] } }, { id: 'a', set: { rows: ['가'] } }, { id: 'a', cell: [1, 0], set: { rows: [['가']] } }, { id: 'a', cell: [0], set: { rows: [['가']] } }, { id: 'a', cell: [0, 0], set: { x: 1 } }, { id: 'a', set: { src: 'https://evil.example/a.png' } }, { id: 'a', set: { src: 'assets/../board.json' } }]) {
     assert.ok(!isOp(bad), JSON.stringify(bad));
   }
 });
@@ -345,7 +347,7 @@ test('인터넷 그림: 받은 것만 넣고, 못 받은 자리는 그대로 둔
     if (src.endsWith('none.png')) throw new Error('사이트가 주지 않았어요 (404)');
     return { bytes: png, ext: imageType(png) };
   };
-  const { say, chat, url, board } = await open(t, file, ask, undefined, download);
+  const { say, chat, url, board } = await open(t, file, ask, undefined, { fetchImage: download });
   const spot = normalize({ type: 'rect', text: '그림 자리' });
   fs.writeFileSync(file, JSON.stringify({ cards: { spot, lost: spot } }));
   await say('그림 찾아줘');
@@ -394,4 +396,182 @@ test('표의 한 칸만 바꾸면, 그사이 AI가 바꾼 다른 칸이 저장�
   delete cards.t;
   apply(cards, second);
   assert.deepEqual(cards.t.rows, second.set.rows);
+});
+
+test('구역: 카드는 가운데가 들어간 가장 작은 구역의 것이다', () => {
+  const cards = {
+    big: normalize({ type: 'section', x: 0, y: 0, w: 1000, h: 1000 }),
+    small: normalize({ type: 'section', x: 0, y: 0, w: 300, h: 300 }),
+    a: normalize({ x: 50, y: 50 }),
+    b: normalize({ x: 500, y: 500 }),
+    c: normalize({ x: 950, y: 0 }),
+    l: normalize({ type: 'line', from: 'a', to: 'b' }),
+  };
+  assert.deepEqual(['a', 'b', 'c', 'l', 'small'].map((id) => sectionOf(cards, id)), ['small', 'big', null, null, null]);
+});
+
+test('기획서: 구역과 읽는 순서대로 쓰고, 사람이 쓴 문서는 덮어쓰지 않는다', async (t) => {
+  const cards = {
+    s: normalize({ type: 'section', text: '전투', x: 0, y: 500 }),
+    n: normalize({ text: '보스\n세 단계', x: 100, y: 600 }),
+    c: normalize({ type: 'comment', by: 'me', on: 'n', text: '좋아요' }),
+    t: normalize({ type: 'table', text: '표', x: 0, y: 100, rows: [['가|나', '다'], ['라\n마', '']] }),
+    v: normalize({ type: 'link', text: '영상', url: 'https://example.com/v', x: 0, y: 0 }),
+    l: normalize({ type: 'line', from: 'v', to: 'n', text: '참고' }),
+  };
+  const md = toMarkdown(cards);
+  const at = ['- [영상](https://example.com/v)', '| 가\\|나 | 다 |\n| --- | --- |\n| 라<br>마 |  |', '## 전투', '- **보스**\n  세 단계', '> 댓글 (나): 좋아요', '- 영상 → 보스: 참고'].map((part) => md.indexOf(part));
+  assert.ok(at.every((v, i) => v > (at[i - 1] ?? 0)), md);
+
+  const file = path.join(tmp, 'doc', 'plan.json');
+  const { url } = await open(t, file);
+  const save = () => fetch(`${url}/export`, { method: 'POST' });
+  const target = await (await save()).text();
+  assert.equal(target, path.join(tmp, 'doc', 'plan.md'));
+  assert.equal((await save()).status, 200);
+  fs.writeFileSync(target, '내가 쓴 글');
+  assert.equal((await save()).status, 500);
+  assert.equal(fs.readFileSync(target, 'utf8'), '내가 쓴 글');
+});
+
+test('되돌아갈 지점: AI가 바꾸기 전을 남기고, 파일이 깨져도 돌아간다', async (t) => {
+  const file = path.join(tmp, 'snap', 'board.json');
+  const { say, chat, url, board } = await open(t, file, async () => ({ reply: '지웠어요', ops: [{ id: 'a', set: null }] }));
+  const post = (where, body) => fetch(url + where, { method: 'POST', body: JSON.stringify(body) });
+  fs.writeFileSync(file, JSON.stringify({ cards: { a: normalize({ text: '소중한 글' }) } }));
+  await say('지워줘');
+  await chat();
+  assert.deepEqual(board(), {});
+  const [auto] = await (await fetch(`${url}/snapshots`)).json();
+  assert.deepEqual([auto.name, auto.auto, auto.count], ['AI가 바꾸기 전', true, 1]);
+  fs.writeFileSync(file, '깨짐');
+  assert.equal((await post('/restore', { id: auto.id })).status, 200);
+  assert.equal(board().a.text, '소중한 글');
+  assert.equal((await post('/restore', { id: '../board' })).status, 400);
+
+  await post('/snapshots', { name: '첫 안' });
+  await post('/ops', [{ id: 'a', set: { text: '바뀐 글' } }]);
+  const [named] = await (await fetch(`${url}/snapshots`)).json();
+  assert.equal(named.name, '첫 안');
+  await post('/restore', { id: named.id });
+  assert.equal(board().a.text, '소중한 글');
+  const [before] = await (await fetch(`${url}/snapshots`)).json();
+  await post('/restore', { id: before.id }); // 돌아가기 전으로 다시
+  assert.equal(board().a.text, '바뀐 글');
+  for (let i = 0; i < 33; i++) {
+    await post('/ops', [{ id: 'a', set: { x: i } }]);
+    await post('/restore', { id: named.id });
+  }
+  const left = await (await fetch(`${url}/snapshots`)).json();
+  assert.equal(left.filter((s) => s.auto).length, 30);
+  assert.ok(left.some((s) => s.name === '첫 안'));
+});
+
+test('링크: 제목과 그림을 채우고, 못 받아도 카드는 만든다', async (t) => {
+  assert.deepEqual(readPage(`<title>옛 제목</title><meta content='A &amp; B&#39;s' property="og:title"><meta name="twitter:image" content="/a.png">`, 'https://ex.com/x/y'), { title: "A & B's", image: 'https://ex.com/a.png' });
+  assert.deepEqual(readPage('<title> 그냥\n제목 </title>', 'https://ex.com'), { title: '그냥 제목', image: '' });
+  const png = { bytes: Buffer.from('\x89PNG\r\n\x1a\n그림', 'latin1'), ext: '.png' };
+  const fetchLink = async (url) => {
+    if (url.includes('lost')) throw new Error('없음');
+    return { title: '영상 제목', image: png };
+  };
+  const ask = async () => ({ reply: '넣었어요', ops: ['ok', 'lost'].map((id) => ({ id, set: { type: 'link', x: 0, y: 0, url: `https://ex.com/${id}` } })) });
+  const { url, say, chat, board } = await open(t, path.join(tmp, 'link', 'board.json'), ask, undefined, { fetchLink });
+  await say('영상 찾아줘');
+  await chat();
+  const { ok, lost } = board();
+  assert.deepEqual([ok.text, lost.text, lost.src], ['영상 제목', 'ex.com', '']);
+  assert.match(ok.src, /^assets\/.+\.png$/);
+  const bad = await fetch(`${url}/link`, { method: 'POST', body: JSON.stringify({ url: 'javascript:alert(1)' }) });
+  assert.equal(bad.status, 500);
+});
+
+test('보드 사진: 찍어 보낸 말에만 AI에게 알린다', async (t) => {
+  const seen = [];
+  const ask = async (context) => {
+    seen.push(/assets\/view\.png/.test(promptFor(context)));
+    return { reply: '네', ops: [] };
+  };
+  const file = path.join(tmp, 'view', 'board.json');
+  const { url, say, chat } = await open(t, file, ask);
+  assert.equal((await fetch(`${url}/view`, { method: 'POST', body: '<svg/>' })).status, 400);
+  assert.equal((await fetch(`${url}/view`, { method: 'POST', body: Buffer.from('\x89PNG\r\n\x1a\n', 'latin1') })).status, 200);
+  assert.ok(fs.existsSync(path.join(tmp, 'view', 'assets', 'view.png')));
+  await say('봐줘', { view: true });
+  await chat();
+  await say('고마워');
+  await chat();
+  assert.deepEqual(seen, [true, false]);
+});
+
+test('답변 형식: 고치면 다음 답부터 AI에게 가고, 비우면 처음으로 돌아간다', async (t) => {
+  const seen = [];
+  const ask = async ({ assets, format }) => {
+    seen.push(guideFor(assets, format).includes('세 줄로만 답해'));
+    return { reply: '네', ops: [] };
+  };
+  const file = path.join(tmp, 'format', 'board.json');
+  const { act, say, chat, state } = await open(t, file, ask);
+  const turn = async () => {
+    await say('안녕');
+    await chat();
+  };
+  await turn();
+  assert.equal((await act('format', { text: '세 줄로만 답해' })).status, 200);
+  assert.equal((await act('format', { text: '가'.repeat(4001) })).status, 400);
+  assert.equal((await state()).format, '세 줄로만 답해');
+  await turn();
+  await act('format', { text: ' ' });
+  const { format, defaultFormat } = await state();
+  assert.equal(format, defaultFormat);
+  await turn();
+  assert.deepEqual(seen, [false, true, false]);
+});
+
+test('서브보드: 없는 곳이나 자기 안에 든 카드는 전체에 보이고, 구역은 같은 보드의 카드만 갖는다', () => {
+  const at = (type, x, inside) => normalize({ type, x, y: 0, w: 100, h: 100, in: inside });
+  const cards = {
+    sub: at('board', 0), deep: at('board', 0, 'sub'), in1: at('note', 0, 'sub'), in2: at('note', 0, 'deep'),
+    lost: at('note', 0, '없음'), odd: at('note', 0, 'in1'), a: at('board', 0, 'b'), b: at('board', 0, 'a'), c: at('note', 0, 'a'),
+    area: at('section', 0, 'sub'),
+  };
+  assert.deepEqual(
+    Object.fromEntries(Object.keys(cards).map((id) => [id, boardOf(cards, id)])),
+    { sub: null, deep: 'sub', in1: 'sub', in2: 'deep', lost: null, odd: null, a: null, b: null, c: 'a', area: 'sub' },
+  );
+  assert.equal(sectionOf(cards, 'in1'), 'area');
+  assert.equal(sectionOf(cards, 'lost'), null);
+  assert.ok(isOp({ id: 'a', set: { in: null } }) && isOp({ id: 'a', set: { in: 'sub' } }) && !isOp({ id: 'a', set: { in: 3 } }));
+  const start = structuredClone(cards);
+  apply(cards, apply(cards, { id: 'lost', set: { in: 'sub' } }));
+  assert.equal(boardOf(cards, 'lost'), null);
+  assert.deepEqual(Object.keys(cards), Object.keys(start));
+});
+
+test('서브보드: 기획서에는 한 단계 아래 제목으로 들어간다', () => {
+  const card = (type, text, inside) => normalize({ type, text, in: inside });
+  const text = toMarkdown({ top: card('note', '밖'), s: card('board', '참고'), n: card('note', '안', 's'), t: card('text', '글', 's'), d: card('board', '', 's'), e: card('note', '더 안', 'd') });
+  assert.match(text, /- 밖\n\n## 참고\n\n- 안\n\n#### 글\n\n### 이름 없는 서브보드\n\n- 더 안\n/);
+});
+
+test('서브보드: AI는 보고 있는 곳을 알고, 새 카드는 거기에 들어간다', async (t) => {
+  const file = path.join(tmp, 'sub', 'board.json');
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, JSON.stringify({ cards: { s: normalize({ type: 'board', text: '참고' }) } }));
+  const prompts = [];
+  const { say, chat, board } = await open(t, file, async (given) => {
+    prompts.push(promptFor(given));
+    const ops = [{ id: 'here', set: { type: 'note', text: '안' } }, { id: 'out', set: { type: 'note', text: '밖', in: '' } }, { id: 's', set: { text: '참고 게임' } }];
+    return { reply: '네', ops: prompts.length === 1 ? ops : [{ id: 'later', set: { type: 'note', text: '전체' } }] };
+  });
+  await say('넣어 줘', { at: 's' });
+  await chat();
+  assert.match(prompts[0], /\[보고 있는 곳\] 서브보드 "참고" \(in: s\)/);
+  assert.equal(board().here.in, 's');
+  assert.equal(board().out.in, null);
+  assert.equal(board().s.in, null);
+  await say('여기에도', { at: '지워진 것' });
+  await chat();
+  assert.match(prompts[1], /\[보고 있는 곳\] 전체 보드/);
+  assert.equal(boardOf(board(), 'later'), null);
 });

@@ -37,7 +37,7 @@ export function useDrawing() {
         if (now.type === 'pointercancel') return;
         const [w, h] = SIZES[tool];
         const id = addCard({ type: tool, ...at, w, h, ...sizeAt(now), ...(tool === 'table' && { rows: EMPTY_ROWS }) });
-        if (tool === 'note' || tool === 'text') startEditing(id);
+        if (tool === 'note' || tool === 'text' || tool === 'section' || tool === 'board') startEditing(id);
       });
     };
     addEventListener('pointermove', move);

@@ -5,8 +5,10 @@ import { Button } from '@/components/ui/button';
 import { board, colorOf, isCard, startEditing, type Color } from '@/lib/board';
 import { removeSelected } from '@/lib/cards';
 import { edit } from '@/lib/history';
+import { AskButtons } from './AskButtons';
 import { openComments } from './CardComments';
 import type { CardNode } from './CardNode';
+import { MoveMenu } from './MoveMenu';
 import { TableButtons } from './TableCard';
 
 /** 고른 카드 위에 뜨는 막대. 위에 자리가 없으면 아래에 뜨고, 화면 밖으로는 안 나간다. */
@@ -28,16 +30,15 @@ export function SelectionBar({ nodes }: { nodes: CardNode[] }) {
   const x = (Math.min(...around.map((n) => n.position.x)) + Math.max(...around.map((n) => n.position.x + n.data.card.w))) / 2;
   const above = top + Math.min(...around.map((n) => n.position.y)) * zoom - 58;
   const below = top + Math.max(...around.map((n) => n.position.y + (n.measured?.height ?? n.data.card.h))) * zoom + 18;
-  const half = only?.type === 'table' ? 260 : 160; // 막대 폭의 절반쯤
   return (
-    <div className="pointer-events-none absolute inset-x-2 top-2 bottom-24 z-10">
+    <div className="pointer-events-none absolute inset-x-2 top-2 bottom-24 z-10 @max-[766px]:bottom-32 [container-type:size]">
       <div
         role="group"
         aria-label="고른 카드"
-        className="pointer-events-auto absolute flex w-max -translate-x-1/2 items-center gap-1 rounded-xl border bg-white p-1 shadow-lg"
+        className="pointer-events-auto absolute flex w-max max-w-full flex-wrap items-center gap-1 rounded-xl border bg-white p-1 shadow-lg"
         style={{
-          left: `clamp(${half}px, ${left + x * zoom - 8}px, 100% - ${half}px)`,
-          top: `clamp(0px, ${(above >= 8 || below > height - 136 ? above : below) - 8}px, 100% - 40px)`,
+          // translate의 %는 막대 크기, cqw와 cqh는 보드 크기다
+          translate: `clamp(0px, ${left + x * zoom - 8}px - 50%, 100cqw - 100%) clamp(0px, ${(above >= 8 || below > height - 136 ? above : below) - 8}px, 100cqh - 100%)`,
         }}
       >
         {(Object.entries(COLORS) as [Color, string][]).map(([name, label]) => (
@@ -66,6 +67,8 @@ export function SelectionBar({ nodes }: { nodes: CardNode[] }) {
             <MessageCirclePlus />
           </Button>
         )}
+        {places.length > 0 && <MoveMenu />}
+        <AskButtons />
         <Button variant="ghost" size="icon-sm" title="지우기 (Delete)" aria-label="고른 것 지우기" onClick={removeSelected}>
           <Trash2 />
         </Button>
