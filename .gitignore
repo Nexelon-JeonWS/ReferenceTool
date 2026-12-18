@@ -3,3 +3,6 @@
 /board.chat.json
 /assets/
 *.tmp
+node_modules/
+/dist/
+.serena/

@@ -3,16 +3,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
-import { promptFor, usageFrom } from './ai.mjs';
-import { apply, isOp, normalize } from './public/model.mjs';
+import { apply, isOp, normalize } from './model.mjs';
 import { createBoardServer, locate } from './server.mjs';
+import { usageFrom } from './server/ai.mjs';
+import { promptFor } from './server/guide.mjs';
+import { fetchImage, imageType, isInside } from './server/web.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'board-'));
 after(() => fs.rmSync(tmp, { recursive: true }));
 
 /** 시험 서버를 띄우고 대화 도우미를 돌려준다. */
-async function open(t, file, ask, root) {
-  const server = createBoardServer(file, ask, root);
+async function open(t, file, ask, root, download) {
+  const server = createBoardServer(file, ask, root, download);
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const close = () => {
     server.close();
@@ -40,14 +42,18 @@ async function open(t, file, ask, root) {
 }
 
 test('되돌리기 op를 적용하면 처음으로 돌아간다', () => {
-  const start = { a: normalize({ type: 'note', text: '처음' }) };
+  const start = { a: normalize({ type: 'note', text: '처음' }), t: normalize({ type: 'table', rows: [['처음']] }) };
   for (const op of [
     { id: 'a', set: { x: 50 } },
+    { id: 'a', set: { color: 'pink' } },
+    { id: 'l', set: normalize({ type: 'line', from: 'a', to: 'b' }) },
+    { id: 'c', set: normalize({ type: 'comment', on: 'a', text: '좋아요' }) },
+    { id: 't', set: { rows: [['가'], ['나']] } },
     { id: 'a', set: null },
     { id: 'b', set: normalize({ type: 'rect' }) },
   ]) {
     const cards = structuredClone(start);
-    apply(cards, apply(cards, op));
+    apply(cards, JSON.parse(JSON.stringify(apply(cards, op))));
     assert.deepEqual(cards, start);
   }
 });
@@ -63,7 +69,7 @@ test('이상한 변경은 거른다', () => {
   assert.ok(isOp({ id: '한글', set: null }));
   // AI가 그림 경로를 잘못 쓴 카드도 사용자가 고쳐서 저장할 수 있다
   assert.ok(isOp({ id: 'a', set: normalize({ type: 'image', src: 'https://evil.example/a.png' }) }));
-  for (const bad of [null, { id: '' }, { id: 'a' }, { id: '__proto__', set: null }, { id: 'a', set: { x: '1' } }, { id: 'a', set: { type: 'x' } }, { id: 'a', set: { src: 'https://evil.example/a.png' } }, { id: 'a', set: { src: 'assets/../board.json' } }]) {
+  for (const bad of [null, { id: '' }, { id: 'a' }, { id: '__proto__', set: null }, { id: 'a', set: { x: '1' } }, { id: 'a', set: { type: 'x' } }, { id: 'a', set: { color: 'red' } }, { id: 'a', set: { type: 'line', from: 'b' } }, { id: 'a', set: { type: 'comment' } }, { id: 'a', set: { type: 'table' } }, { id: 'a', set: { rows: [[1]] } }, { id: 'a', set: { rows: ['가'] } }, { id: 'a', cell: [1, 0], set: { rows: [['가']] } }, { id: 'a', cell: [0], set: { rows: [['가']] } }, { id: 'a', cell: [0, 0], set: { x: 1 } }, { id: 'a', set: { src: 'https://evil.example/a.png' } }, { id: 'a', set: { src: 'assets/../board.json' } }]) {
     assert.ok(!isOp(bad), JSON.stringify(bad));
   }
 });
@@ -322,4 +328,70 @@ test('프로젝트 폴더로 열기: 보드는 board/ 안에, AI는 폴더 전�
   assert.equal(ai.calls[0].assets, 'board/assets');
   ai.calls[0].finish();
   await chat();
+});
+
+test('인터넷 그림: 받은 것만 넣고, 못 받은 자리는 그대로 둔다', async (t) => {
+  const file = path.join(tmp, 'web', 'board.json');
+  const png = Buffer.from('\x89PNG\r\n\x1a\n그림', 'latin1');
+  const image = (src) => ({ type: 'image', src, text: '장면' });
+  const ask = async () => ({
+    reply: '넣었어요',
+    ops: [
+      { id: 'spot', set: image('https://game.example/a.png') },
+      { id: 'lost', set: image('https://game.example/none.png') },
+    ],
+  });
+  const download = async (src) => {
+    if (src.endsWith('none.png')) throw new Error('사이트가 주지 않았어요 (404)');
+    return { bytes: png, ext: imageType(png) };
+  };
+  const { say, chat, url, board } = await open(t, file, ask, undefined, download);
+  const spot = normalize({ type: 'rect', text: '그림 자리' });
+  fs.writeFileSync(file, JSON.stringify({ cards: { spot, lost: spot } }));
+  await say('그림 찾아줘');
+  const answer = await chat();
+  assert.match(answer.text, /1장은 가져오지 못했어요.*404/);
+  const cards = board();
+  assert.equal(cards.spot.type, 'image');
+  assert.match(cards.spot.src, /^assets\/.+\.png$/);
+  assert.equal((await fetch(`${url}/${cards.spot.src}`)).headers.get('content-type'), 'image/png');
+  assert.deepEqual(cards.lost, spot);
+  for (const op of answer.undo) apply(cards, op);
+  assert.equal(cards.spot.type, 'rect');
+});
+
+test('인터넷 그림: 이 컴퓨터와 안쪽 망에는 가지 않는다', async () => {
+  for (const address of ['127.0.0.1', '10.1.2.3', '192.168.0.1', '172.20.0.1', '169.254.169.254']) assert.ok(isInside(address), address);
+  assert.ok(!isInside('8.8.8.8'));
+  const { signal } = new AbortController();
+  for (const url of ['http://example.com/a.png', 'https://127.0.0.1/a.png', 'https://2130706433/a.png', 'https://[::1]/a.png', 'https://localhost/a.png', 'file:///C:/a.png']) {
+    await assert.rejects(fetchImage(url, signal), /갈 수 없는 주소/, url);
+  }
+  assert.equal(imageType(Buffer.from('<svg></svg>')), null);
+});
+
+test('표: 줄마다 칸 수를 맞추고, 잘못 쓴 표도 연다', () => {
+  assert.deepEqual(normalize({ type: 'table', rows: [['가', '나'], ['다'], '틀림', [1, null]] }).rows, [['가', '나'], ['다', ''], ['1', '']]);
+  assert.deepEqual(normalize({ type: 'table' }).rows, [['']]);
+});
+
+test('표의 한 칸만 바꾸면, 그사이 AI가 바꾼 다른 칸이 저장과 되돌리기 뒤에도 남는다', () => {
+  const cards = { t: normalize({ type: 'table', rows: [['가', '나']] }) };
+  const mine = { id: 't', cell: [0, 0], set: { ...cards.t, rows: [['내 글', '나']] } };
+  assert.ok(isOp(mine));
+  cards.t.rows = [['가', 'AI 글']];
+  const back = apply(cards, mine);
+  assert.deepEqual(cards.t.rows, [['내 글', 'AI 글']]);
+  cards.t.rows = [['내 글', 'AI 새 글']];
+  assert.ok(isOp(back));
+  apply(cards, back);
+  assert.deepEqual(cards.t.rows, [['가', 'AI 새 글']]);
+
+  // AI가 줄을 줄였으면 다시 늘려 얹고, AI가 표를 지웠으면 쓰던 표를 살린다
+  const second = { id: 't', cell: [1, 0], set: { ...cards.t, rows: [['가', '나'], ['내 글', '']] } };
+  assert.ok(isOp(apply(cards, second)));
+  assert.deepEqual(cards.t.rows, [['가', 'AI 새 글'], ['내 글', '']]);
+  delete cards.t;
+  apply(cards, second);
+  assert.deepEqual(cards.t.rows, second.set.rows);
 });
